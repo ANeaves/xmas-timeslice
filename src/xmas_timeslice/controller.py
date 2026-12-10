@@ -4,15 +4,16 @@ import logging
 from typing import Literal
 import cv2
 import numpy as np
-from os import path
+from os import path, listdir
 from odin_control.adapters.parameter_tree import ParameterTree, ParameterTreeError
 from odin_control.adapters.base_controller import BaseController, BaseError
 from tornado.ioloop import PeriodicCallback, IOLoop
 import gpiozero
 
 from xmas_timeslice.camera import Camera, CameraError
+from xmas_timeslice.StateMachine import StateMachine, State
 
-controller_state = Literal["init", "capturing", "downloading", "compiling", "ready"]
+controller_state = Literal["idle", "start", "download", "compile", "complete", "error"]
 
 class XmasTimesliceError(BaseError):
     """Simple exception class to wrap lower-level exceptions."""
@@ -36,17 +37,13 @@ class XmasTimesliceController(BaseController):
         camera_admin_password = options.get("admin_pass", "change-me-ota")
         self.image_dir = options.get("image_dir", "test/images")
 
-        self.state: controller_state = "init"
-        self.state_num = 0
-
         self.images: list[bytes] = [None] * self.NUM_CAMERAS
         self.image_downloaded = [0] * self.NUM_CAMERAS
 
-        self.videoCaptureCallback = PeriodicCallback(self.monitorVideoCaptureCallback, 200)
-        self.downloadCallback = PeriodicCallback(self.downloadImagesCallback, 10)
+        self.monitorStateMachine = CameraMonitorMachine(self)
+        self.monitorStateMachine.go_to_state("idle")
 
-        self.download_error_number = 0
-        self.max_download_error = 5
+        self.videoCaptureCallback = PeriodicCallback(self.monitorVideoCaptureCallback, 200)
 
         self.cameras = [
             Camera(
@@ -66,7 +63,7 @@ class XmasTimesliceController(BaseController):
 
         # Setup Trigger when button is pressed (using hold for debounce reasons?)
         # todo: I hope this works outside of a callback? Not sure how it monitors
-        self.button.when_held = self.trigger_all
+        self.button.when_held = self.start_from_button
 
         self.trigger_pin.off()
 
@@ -114,12 +111,12 @@ class XmasTimesliceController(BaseController):
             },
             "control": {
                 "state": (
-                    lambda: self.state,
+                    lambda: self.monitorStateMachine.get_state_name(),
                     None,
                     {"description": "Current state of the Adapter"}
                 ),
                 "state_num": (
-                    lambda: self.state_num,
+                    lambda: self.monitorStateMachine.camera_num,
                     None,
                     {"description": "Which camera are we currently looking at."}
                 ),
@@ -252,16 +249,19 @@ class XmasTimesliceController(BaseController):
         """Use the GPIO trigger to trigger all cameras to take a picture."""
         # for cam in self.cameras:
         #     cam.trigger()
-        logging.info("Pulsing Trigger Pin")
+        logging.info("Triggering Cameras via GPIO")
         self.trigger_pin.off()
         self.trigger_pin.on()
         self.trigger_pin.off()
-        logging.info(f"Starting Camera Monitoring for {len(self.cameras)} cameras")
         for cam in self.cameras:
-            logging.info(f"Monitor Camera {cam.number}")
             # Start the capture callback on each camera, to monitor when its finished capturing an image
+            cam.is_capturing = True
             cam.start_capture_callback()
-        
+
+    def start_from_button(self):
+        """Start a video capture caused by the GPIO button press."""
+        logging.info("Snowglobe Detected, beginning Time Slice...")
+        self.capture_video()
 
     def capture_video(self):
         """Trigger a full timeslice video workflow.
@@ -270,62 +270,149 @@ class XmasTimesliceController(BaseController):
         - Copy the pictures from each camera.
         - stitch them together into a video.
         """
-        self.state = "capturing"
         self.trigger_all()
+        self.start_monitor_callback()
+
+    def start_monitor_callback(self):
+        """Begin the Monitoring Loop using the state machine."""
+        self.monitorStateMachine.go_to_state("start")
         self.videoCaptureCallback.start()
-
-    def downloadImagesCallback(self):
-        """Download images from cameras, without blocking for the entire time."""
-        for index, shot_id in enumerate(self.image_downloaded):
-            if shot_id != self.cameras[index].shot_status.get("shot_id", 0):
-                logging.info(f"Getting image from camera {index}")
-                self.state_num = index
-                try:
-                    self.images[index] = self.cameras[index].get_image()
-                    logging.info(f"Image downloaded from camera {index}")
-                except CameraError:
-                    self.download_error_number += 1
-                    if self.download_error_number >= self.max_download_error:
-                        logging.error(f"Cancelling Capture as camera {index} caused too many errors during image download.")
-                        self.videoCaptureCallback.stop()
-                        self.downloadCallback.stop()
-                        self.state = "init"
-                    return
-                self.image_downloaded[index] = self.cameras[index].shot_status.get("shot_id")
-                self.download_error_number = 0
-                return
-        logging.info("Download Appears Complete")
-        self.downloadCallback.stop()
-
-
 
     def monitorVideoCaptureCallback(self):
         """Monitor the status of a video capture."""
-        states = [cam.shot_status.get("state", "disconnected") for cam in self.cameras]
+        self.monitorStateMachine.update()
+        state = self.monitorStateMachine.get_state_name()
 
-        if "capturing" in states:
-            logging.info("Waiting for Capture to finish")
-            self.state = "capturing"
-        elif all([state == "armed" for state in states]) and self.state == "capturing":
-            logging.info("All Cameras finished Capture. Move to copying data")
-            self.state = "downloading"
-            self.downloadCallback.start()
-        elif self.state == "downloading" and not self.downloadCallback.is_running():
-            # cam.get_image blocks, so to get here we've downloaded every image (i think)
-            logging.info("Starting Video Compilation")
-            self.state = "compiling"
-            shape = (self.cameras[0].shot_status["width"], self.cameras[0].shot_status["height"])
-            video_name = path.join(self.image_dir, "output.mp4")
-            vid = cv2.VideoWriter(video_name, cv2.VideoWriter_fourcc(*'avc1'), self.FRAMERATE, shape)
-            for i in range(2):
-                # do it twice, to make the loop a little nicer
-                for i, image in enumerate(self.images):
-                    logging.info(f"Writing frame {i} to video")
-                    decoded = cv2.imdecode(np.asarray(bytearray(image), dtype=np.uint8), cv2.IMREAD_COLOR)
-                    vid.write(decoded)
-            vid.release()
-        elif self.state == "compiling":
-            logging.info(f"Video finished compiling and is ready for viewing.")
-            self.state = "ready"
+        if state == "error":
+            logging.error("Stopping Video Capture due to Error")
             self.videoCaptureCallback.stop()
+        elif state == "complete":
+            logging.info("Video Capture Complete!")
+
+
+class CameraMonitorMachine(StateMachine):
+
+    def __init__(self, controller: XmasTimesliceController):
+        super().__init__()
+        self.controller = controller
+        self.camera_num = 0
+        self.images: list[bytes] = [None] * controller.NUM_CAMERAS
+        self.image_downloaded = [0] * controller.NUM_CAMERAS
+
+        self.add_state(IdleState())
+        self.add_state(StartState())
+        self.add_state(DownloadingState())
+        self.add_state(CompileState())
+        self.add_state(CompleteState())
+        self.add_state(ErrorState())
+
+
+    def go_to_state(self, state_name: controller_state):
+        return super().go_to_state(state_name)
+
+    def get_state_name(self) -> controller_state:
+        return self.state.name
+
+
+class IdleState(State):
+
+    @property
+    def name(self):
+        return "idle"
+
+class StartState(State):
+
+    @property
+    def name(self):
+        return "start"
+
+    def update(self, machine: CameraMonitorMachine):
+        if not any(cam.is_capturing for cam in machine.controller.cameras):
+            machine.go_to_state("download")
+
+
+class DownloadingState(State):
+
+    def __init__(self):
+        self.download_error = 0
+        self.max_error = 5
+
+    @property
+    def name(self):
+        return "download"
+
+    def enter(self, machine: CameraMonitorMachine):
+        logging.info("Capture Complete. Downloading Images")
+        machine.camera_num = 0
+        machine.images = [None] * machine.controller.NUM_CAMERAS
+        self.download_error = self.max_error
+        return self
+
+    def update(self, machine: CameraMonitorMachine):
+
+        for index, image in enumerate(machine.images):
+            if image == None:
+                logging.info(f"Downloading Image from Camera {index}")
+                # machine.camera_num = index
+                try:
+                    machine.images[index] = machine.controller.cameras[index].get_image()
+                    self.download_error = self.max_error
+                    logging.info(f"Image {index} successfully downloaded")
+                    machine.camera_num = index
+                    return
+                except CameraError:
+                    self.download_error -= 1
+                    if not self.download_error:
+                        logging.error(f"Cancelling download, camera {index} reached max error limit {self.max_error}")
+                        machine.go_to_state("error")
+        machine.go_to_state("compile")
+
+    def exit(self, machine):
+        logging.info("All Images Downloaded")
+
+
+class CompileState(State):
+
+    @property
+    def name(self):
+        return "compile"
+
+    def enter(self, machine):
+        logging.info("Starting Video Compilation")
+
+    def update(self, machine: CameraMonitorMachine):
+        shape = (machine.controller.cameras[0].shot_status.get("width", 1024), machine.controller.cameras[0].shot_status.get("height", 764))
+        file_num = 0
+        while path.isfile(path.join(machine.controller.image_dir, f"snowglobe_timeslice_{file_num}.mp4")):
+            file_num += 1
+        filepath = path.join(machine.controller.image_dir, f"snowglobe_timeslice_{file_num}.mp4")
+        vid = cv2.VideoWriter(filepath, cv2.VideoWriter_fourcc(*'avc1'), machine.controller.FRAMERATE, shape)
+        for _ in range(2):
+            # do it twice for a smoother loop
+            for i, image in enumerate(machine.images):
+                logging.debug(f"Writing frame {i} to video")
+                decoded = cv2.imdecode(np.asarray(bytearray(image), dtype=np.uint8), cv2.IMREAD_COLOR)
+                vid.write(decoded)
+        vid.release()
+        machine.go_to_state("complete")
+
+
+class CompleteState(State):
+
+    @property
+    def name(self):
+        return "complete"
+
+
+class ErrorState(State):
+
+    @property
+    def name(self):
+        return "error"
+
+
+
+
+
+
 

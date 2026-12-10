@@ -45,9 +45,8 @@ class Camera:
         self.request_handle = RequestHandler(ip, admin_pass)
         self._shot_status = {"state": "disconnected"}
         self.old_shot_id = 0
-        self._idle_s = -1
         self.exposure_locked = False
-        self.update_interval = 1
+        self.is_capturing = False
         # self.image_dir = image_dir
 
         self.callbacks = {
@@ -80,6 +79,7 @@ class Camera:
         """Start the Capture checking callback look."""
         logging.debug(f"Camera {self.number} starting capture monitoring callback")
         # self.old_shot_id = self._shot_status.get("shot_id", 0)
+        self.is_capturing = True
         self.callbacks["capture"].start()
 
     def checkCaptureCallback(self):
@@ -89,9 +89,10 @@ class Camera:
         self.get_shot_status()
         new_shot_id = self._shot_status.get("shot_id", 0)
         logging.debug(f"Camera {self.number} old shot ID: {self.old_shot_id} vs new shot ID: {new_shot_id}. Status: {self._shot_status.get("state")}")
-        if new_shot_id > self.old_shot_id or self._shot_status.get("state", "capturing") != "capturing":
+        if new_shot_id > self.old_shot_id or self._shot_status.get("state", "capturing") not in ["disconnected", "capturing"]:
             logging.debug("Image Capture Complete")
             self.old_shot_id = new_shot_id
+            self.is_capturing = False
             self.callbacks["capture"].stop()
 
     def checkArmedCallback(self):
@@ -99,6 +100,10 @@ class Camera:
         # old_status = self._shot_status.get("state", "disconnected")
         self.get_shot_status()
         new_status = self._shot_status.get("state", "disconnected")
+        error = self._shot_status.get("error", "")
+        if error:
+            logging.error(f"Failed to arm: {error}")
+            self.callbacks["arm"].stop()
         if new_status == "armed":
             logging.debug("Camera Armed")
             self.callbacks["arm"].stop()
@@ -109,16 +114,6 @@ class Camera:
         if self._shot_status.get("state", "disconnected") == "disconnected":
             self.get_shot_status()
         return self._shot_status
-
-    @property
-    def idle_s(self):
-        """Number of seconds the camera is idle before automatically disarming."""
-        if self._idle_s < 0:
-            try:
-                self._idle_s = 0
-            except CameraError:
-                self._idle_s = -1
-        return self._idle_s
 
     def arm(self, arm: bool):
         """Arm or disarm the Camera."""
