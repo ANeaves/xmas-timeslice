@@ -33,6 +33,8 @@ class XmasTimesliceAdapter(ApiAdapter):
                 match datatype:
                     case "jpeg":
                         content_type = "image/jpeg"
+                    case "video":
+                        content_type = "video/mp4"
                     case _:
                         content_type = "application/octet-stream"
                 status_code = 200

@@ -3,8 +3,9 @@
 import logging
 import time
 from ipaddress import ip_address
-from os import listdir, path as osPath
+from os import path as osPath
 from typing import Any
+from tornado.ioloop import PeriodicCallback
 
 import requests
 
@@ -35,7 +36,7 @@ class Camera:
         self,
         num=1,
         base_ip="192.168.4",
-        image_dir="test/images",
+        # image_dir="test/images",
         admin_pass="change-me-ota",
     ):
         """Initialise the Camera object."""
@@ -43,36 +44,70 @@ class Camera:
         ip = ".".join([base_ip, str(self.number + 10)])
         self.request_handle = RequestHandler(ip, admin_pass)
         self._shot_status = {"state": "disconnected"}
+        self.old_shot_id = 0
         self._idle_s = -1
         self.exposure_locked = False
-        self.last_status_update = 0
         self.update_interval = 1
-        self.image_dir = image_dir
+        # self.image_dir = image_dir
+
+        self.callbacks = {
+            "capture": PeriodicCallback(self.checkCaptureCallback, 500, jitter=0.1),
+            "arm": PeriodicCallback(self.checkArmedCallback, 500, jitter=0.1)
+        }
 
     def cleanup(self):
         """Disarm the cameras, cleanup the request handler."""
         # self.disarm()
         self.request_handle.cleanup()
+        for callback in self.callbacks.values():
+            callback.stop()
 
-    @property
-    def shot_status(self):
-        """Shot Status Dictionary, read from the camera."""
-        now = time.time()
+    def get_shot_status(self):
+        """Read the Shot Status Dict from the camera via HTTP."""
         try:
-            if now - self.last_status_update > self.update_interval:
-                self.last_status_update = now
-                # timeout of half a second. Should not take even that long.
-                response = self.request_handle.get("shot_status", 0.5)
-                self._shot_status = {
-                    k: v for k, v in response.items() if k in STATUS_KEYS
-                }
-
-                self.exposure_locked = response.get("locked", False)
+            logging.debug(f"Camera {self.number} attempting read of Shot Status")
+            response = self.request_handle.get("shot_status")
+            self._shot_status = {
+                k: v for k, v in response.items() if k in STATUS_KEYS
+            }
+            self.exposure_locked = response.get("locked", False)
+            self.old_shot_id = self._shot_status.get("shot_id", 0)
         except CameraError:
             # assume an error here means the camera isn't connected to the wifi
             self._shot_status = {"state": "disconnected"}
-            self.exposure_locked = False
 
+    def start_capture_callback(self):
+        """Start the Capture checking callback look."""
+        logging.debug(f"Camera {self.number} starting capture monitoring callback")
+        # self.old_shot_id = self._shot_status.get("shot_id", 0)
+        self.callbacks["capture"].start()
+
+    def checkCaptureCallback(self):
+        """Periodic Callback to read the camera's status after an image capture."""
+        # logging.debug(f"Camera {self.number} checking Capture Status")
+        # old_shot_id = self._shot_status.get("shot_id", 0)
+        self.get_shot_status()
+        new_shot_id = self._shot_status.get("shot_id", 0)
+        logging.debug(f"Camera {self.number} old shot ID: {self.old_shot_id} vs new shot ID: {new_shot_id}. Status: {self._shot_status.get("state")}")
+        if new_shot_id > self.old_shot_id or self._shot_status.get("state", "capturing") != "capturing":
+            logging.debug("Image Capture Complete")
+            self.old_shot_id = new_shot_id
+            self.callbacks["capture"].stop()
+
+    def checkArmedCallback(self):
+        """Periodic callback to read the status when arming the camera."""
+        # old_status = self._shot_status.get("state", "disconnected")
+        self.get_shot_status()
+        new_status = self._shot_status.get("state", "disconnected")
+        if new_status == "armed":
+            logging.debug("Camera Armed")
+            self.callbacks["arm"].stop()
+
+    @property
+    def shot_status(self):
+        """Status of the Camera and the shot taken."""
+        if self._shot_status.get("state", "disconnected") == "disconnected":
+            self.get_shot_status()
         return self._shot_status
 
     @property
@@ -80,8 +115,7 @@ class Camera:
         """Number of seconds the camera is idle before automatically disarming."""
         if self._idle_s < 0:
             try:
-                response = self.request_handle.get("config", 0.5)
-                self._idle_s = response.get("idle_s", -1)
+                self._idle_s = 0
             except CameraError:
                 self._idle_s = -1
         return self._idle_s
@@ -90,10 +124,10 @@ class Camera:
         """Arm or disarm the Camera."""
         if arm:
             response = self.request_handle.post("arm", None)
+            self.callbacks["arm"].start()
         else:
             response = self.request_handle.post("disarm", None)
-        self._shot_status = response
-        self.last_status_update = time.time()
+        self._shot_status = {k: v for k, v in response.items() if k in STATUS_KEYS}
 
     def lock_exposure(self, lock: bool):
         """Lock or unlock the exposure, white balance, and gain settings."""
@@ -104,18 +138,17 @@ class Camera:
         self.exposure_locked = response.get("locked", False)
 
         self._shot_status = {k: v for k, v in response.items() if k in STATUS_KEYS}
-        self.last_status_update = time.time()
 
     def trigger(self):
         """Trigger the camera to take a picture using the software trigger."""
         logging.debug(f"Camera {self.number} triggererd to take an image")
         response = self.request_handle.post("trigger", None)
         self._shot_status = {k: v for k, v in response.items() if k in STATUS_KEYS}
-        self.last_status_update = time.time()
+        self.start_capture_callback()
 
     def get_image(self):
         """Get the image from the buffer."""
-        response: bytes = self.request_handle.get("shot", timeout=10, type="image")
+        response: bytes = self.request_handle.get("shot", timeout=None, type="image")
         return response
 
     def set_config(self, config: dict[str, Any]):
@@ -138,7 +171,7 @@ class RequestHandler:
         """Do a get request, returning the json dict of the response."""
         try:
             fullpath = f"http://{osPath.join(self.addr.compressed, path)}"
-            logging.debug(f"GET request at addr {fullpath}")
+            # logging.debug(f"GET request at addr {fullpath}")
             response = self.session.get(fullpath, timeout=timeout)
             response.raise_for_status()
             match type:
@@ -151,7 +184,7 @@ class RequestHandler:
             logging.error("Error Occured during GET Request")
             # Map the various requests exception types to the appropriate status code
             if isinstance(error, requests.exceptions.ConnectionError):
-                logging.error("Connection Error")
+                logging.error(f"Connection Error: {error}")
                 raise CameraError(
                     f"Connection Error for addr {fullpath}. Check power to device"
                 )
@@ -166,13 +199,14 @@ class RequestHandler:
                     err_response = err_response["error"]
             else:
                 err_response = error
+            logging.error(f"Unknown Error: {err_response}")
             raise CameraError(f"Unknown Error: {err_response}")
 
     def post(self, path: str, data, timeout=5) -> dict[str, Any]:
         """Do a Put request with the provided data."""
         try:
             fullpath = f"http://{osPath.join(self.addr.compressed, path)}"
-            logging.debug(f"POST request at addr {fullpath}")
+            # logging.debug(f"POST request at addr {fullpath}")
             response = self.session.post(fullpath, data, timeout=timeout)
 
             response.raise_for_status()
@@ -203,7 +237,7 @@ class RequestHandler:
         """Do a Patch request with the provided data. Translate the dict to the urlencoded body for the patch."""
         try:
             fullpath = f"http://{osPath.join(self.addr.compressed, path)}"
-            logging.debug(f"PATCH request at addr {fullpath}")
+            # logging.debug(f"PATCH request at addr {fullpath}")
             response = self.session.patch(fullpath, data, timeout=timeout)
             response.raise_for_status()
 

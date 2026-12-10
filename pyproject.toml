@@ -21,7 +21,8 @@ classifiers = [
 dependencies = [
     "odin-control>=2.0",
     "requests",
-    "gpiozero"
+    "gpiozero",
+    "opencv-python"
 ]
 readme = "README.md"
 authors = [

@@ -24,6 +24,8 @@ var/
 .installed.cfg
 *.egg
 _version.py
+node_modules
+.env.*.local
 
 # PyInstaller
 #  Usually these files are written by a python script from a template
@@ -108,3 +110,4 @@ tags
 site/
 
 .copier-answers.yml
+
