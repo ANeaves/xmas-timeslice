@@ -1,7 +1,8 @@
 export type CameraIndex = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
 export const cameras: readonly CameraIndex[] = [0, 1, 2, 3, 4, 5, 6, 7];
 export type CameraState = "disarmed" | "armed" | "arming" | "capturing" | "powering_down" | "disconnected"
-export type ControllerState = "init" | "capturing" | "downloading" | "compiling" | "ready"
+export type ControllerState = "idle" | "start" | "download" | "compile" | "complete" | "error"
+
 type CameraTree = {
   status: {
     state: CameraState;
