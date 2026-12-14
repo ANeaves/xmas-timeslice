@@ -50,7 +50,6 @@ class Camera:
         # self.image_dir = image_dir
 
         self.callbacks = {
-            "capture": PeriodicCallback(self.checkCaptureCallback, 500, jitter=0.1),
             "arm": PeriodicCallback(self.checkArmedCallback, 500, jitter=0.1)
         }
 
@@ -74,26 +73,6 @@ class Camera:
         except CameraError:
             # assume an error here means the camera isn't connected to the wifi
             self._shot_status = {"state": "disconnected"}
-
-    def start_capture_callback(self):
-        """Start the Capture checking callback look."""
-        logging.debug(f"Camera {self.number} starting capture monitoring callback")
-        # self.old_shot_id = self._shot_status.get("shot_id", 0)
-        self.is_capturing = True
-        self.callbacks["capture"].start()
-
-    def checkCaptureCallback(self):
-        """Periodic Callback to read the camera's status after an image capture."""
-        # logging.debug(f"Camera {self.number} checking Capture Status")
-        # old_shot_id = self._shot_status.get("shot_id", 0)
-        self.get_shot_status()
-        new_shot_id = self._shot_status.get("shot_id", 0)
-        logging.debug(f"Camera {self.number} old shot ID: {self.old_shot_id} vs new shot ID: {new_shot_id}. Status: {self._shot_status.get("state")}")
-        if new_shot_id > self.old_shot_id or self._shot_status.get("state", "capturing") not in ["disconnected", "capturing"]:
-            logging.debug("Image Capture Complete")
-            self.old_shot_id = new_shot_id
-            self.is_capturing = False
-            self.callbacks["capture"].stop()
 
     def checkArmedCallback(self):
         """Periodic callback to read the status when arming the camera."""
@@ -143,14 +122,13 @@ class Camera:
 
     def get_image(self):
         """Get the image from the buffer."""
-        response: bytes = self.request_handle.get("shot", timeout=None, type="image")
+        # Two full minutes for the image download should not be an issue
+        response: bytes = self.request_handle.get("shot", timeout=120, type="image")
         return response
 
     def set_config(self, config: dict[str, Any]):
         """Set the config of the firmware. This will cause the ESP32 to reboot."""
         self.request_handle.patch("config", config)
-        # Set idle_s to negative so it has to get it from config again
-        self._idle_s = -1
 
 
 class RequestHandler:
