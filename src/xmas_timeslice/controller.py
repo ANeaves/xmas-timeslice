@@ -104,6 +104,10 @@ class XmasTimesliceController(BaseController):
                     None,
                     {"description": "Which camera are we currently looking at."}
                 ),
+                "latest_video": (
+                    self.get_video_name,
+                    None
+                ),
                 "arm_all": (
                     lambda: all(
                         [
@@ -170,6 +174,10 @@ class XmasTimesliceController(BaseController):
                 return data
         except OSError as err:
             raise XmasTimesliceError(err)
+
+    def get_video_name(self):
+        """Return the name of the latest video."""
+        return path.basename(self.monitorStateMachine.last_video)
 
     def initialize(self, adapters):
         """Initialize the controller with access to other adapters.

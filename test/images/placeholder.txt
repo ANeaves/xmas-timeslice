@@ -1,0 +1,1 @@
+This directory is where the camera objects should save their images for processing.

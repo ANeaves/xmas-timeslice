@@ -37,6 +37,7 @@ export interface EndpointParams {
     lock_all: boolean;
     trigger_all: boolean;
     capture_video: null;
+    latest_video: string;
   }
   data: {
     image: Record<`${CameraIndex}`, null>;

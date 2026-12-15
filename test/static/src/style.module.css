@@ -1,5 +1,7 @@
 .timesliceVideo {
-    border: solid;
+    border-width: var(--bs-border-width);
+    border-style: solid;
+    border-color: var(--bs-border-color);
     border-radius: 10px;
     display: block;
     margin: 0 auto;
