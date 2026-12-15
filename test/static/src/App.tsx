@@ -1,10 +1,9 @@
 import 'bootstrap/dist/css/bootstrap.min.css';
 
 import { OdinApp, useAdapterEndpoint } from "@dssg/odin-react";
-import Page from "./Page";
-import type { EndpointParams } from './types';
 import { CameraPage } from './Cameras';
 import { TimeslicePage } from './Timeslice';
+import type { EndpointParams } from './types';
 
 const App = () => {
 

@@ -1,6 +1,6 @@
 import { EndpointButton, TitleCard, type AdapterEndpoint } from "@dssg/odin-react";
 import { type ControllerState, type EndpointParams } from "./types";
-import { Container, Row, Col, Modal, Alert, ProgressBar, Figure } from "react-bootstrap";
+import { Container, Row, Col, Modal, Alert, ProgressBar } from "react-bootstrap";
 import { useEffect, useRef } from "react";
 import style from "./style.module.css";
 
@@ -36,6 +36,7 @@ const TimeslicePage = ({ endpoint }: TimeslicePageProps) => {
       }
 
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [endpoint.data?.control.state])
 
 

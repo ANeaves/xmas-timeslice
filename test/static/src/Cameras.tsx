@@ -1,9 +1,9 @@
 import { EndpointButton, TitleCard, type AdapterEndpoint } from "@dssg/odin-react";
 
-import { Row, Col, Container, Card, Alert, Badge, ButtonGroup, OverlayTrigger, Tooltip, Button, Image, ButtonToolbar } from "react-bootstrap";
-import { Lock, Unlock, CameraVideo, CameraVideoOff } from "react-bootstrap-icons";
-import { cameras, type CameraIndex, type CameraState, type EndpointParams } from "./types";
 import { useRef, useState } from "react";
+import { Badge, ButtonGroup, ButtonToolbar, Card, Col, Container, Image, OverlayTrigger, Row, Tooltip } from "react-bootstrap";
+import { CameraVideo, CameraVideoOff, Lock, Unlock } from "react-bootstrap-icons";
+import { cameras, type CameraIndex, type EndpointParams } from "./types";
 
 
 interface CameraPageProps {
@@ -59,12 +59,12 @@ const CameraPage = ({ endpoint }: CameraPageProps) => {
                   </OverlayTrigger>
                 </ButtonGroup>
                 <ButtonGroup>
-                <EndpointButton size="lg" endpoint={endpoint} fullpath={"control/trigger_all"} value={true} disabled={!endpoint.data?.control.arm_all}>
-                  Capture Image
-                </EndpointButton>
-                <EndpointButton size="lg" endpoint={endpoint} fullpath={"control/capture_video"} value={true} disabled={!endpoint.data?.control.arm_all}>
-                  Take Timeslice
-                </EndpointButton>
+                  <EndpointButton size="lg" endpoint={endpoint} fullpath={"control/trigger_all"} value={true} disabled={!endpoint.data?.control.arm_all}>
+                    Capture Image
+                  </EndpointButton>
+                  <EndpointButton size="lg" endpoint={endpoint} fullpath={"control/capture_video"} value={true} disabled={!endpoint.data?.control.arm_all}>
+                    Take Timeslice
+                  </EndpointButton>
                 </ButtonGroup>
               </Col>
             </Row>
@@ -108,11 +108,11 @@ const Camera = ({ endpoint, num }: ImageProps) => {
         <Card.Subtitle>
           <Row>
             <Col>
-          <Badge bg={isConnected ? "success" : "danger"}>{endpoint.data?.cams[`camera_${num}`].status.state ?? "disconnected"}</Badge>
-          </Col>
-          <Col>
-          <Badge>Shot Count: {endpoint.data?.cams[`camera_${num}`].status.shot_id}</Badge>
-          </Col>
+              <Badge bg={isConnected ? "success" : "danger"}>{endpoint.data?.cams[`camera_${num}`].status.state ?? "disconnected"}</Badge>
+            </Col>
+            <Col>
+              <Badge>Shot Count: {endpoint.data?.cams[`camera_${num}`].status.shot_id}</Badge>
+            </Col>
           </Row>
         </Card.Subtitle>
         <ButtonToolbar className="mt-2">
@@ -160,7 +160,7 @@ const ImageDisplay = ({ endpoint, num }: ImageProps) => {
 
 
 const Video = ({ endpoint }: Omit<ImageProps, "num">) => {
-  const [vidUrl, setVidUrl] = useState<string>(null);
+  const [vidUrl, setVidUrl] = useState<string>("");
   const videoRef = useRef<HTMLVideoElement>(null);
 
   const getVideo = () => {
